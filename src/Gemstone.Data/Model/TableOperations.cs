@@ -417,7 +417,7 @@ public class TableOperations<T> : ITableOperations where T : class, new()
     {
         try
         {
-            return s_createRecordInstance(new CurrentScope { TableOperations = this, Connection = Connection });
+            return s_createRecordInstance.Value(new CurrentScope { TableOperations = this, Connection = Connection });
         }
         catch (Exception ex)
         {
@@ -445,7 +445,7 @@ public class TableOperations<T> : ITableOperations where T : class, new()
     {
         try
         {
-            s_applyRecordDefaults(new CurrentScope { Instance = record, TableOperations = this, Connection = Connection });
+            s_applyRecordDefaults.Value(new CurrentScope { Instance = record, TableOperations = this, Connection = Connection });
         }
         catch (Exception ex)
         {
@@ -473,7 +473,7 @@ public class TableOperations<T> : ITableOperations where T : class, new()
     {
         try
         {
-            s_updateRecordInstance(new CurrentScope { Instance = record, TableOperations = this, Connection = Connection });
+            s_updateRecordInstance.Value(new CurrentScope { Instance = record, TableOperations = this, Connection = Connection });
         }
         catch (Exception ex)
         {
@@ -2136,7 +2136,7 @@ public class TableOperations<T> : ITableOperations where T : class, new()
 
         try
         {
-            s_updateRecordInstance(new CurrentScope { Instance = record, TableOperations = this, Connection = Connection });
+            s_updateRecordInstance.Value(new CurrentScope { Instance = record, TableOperations = this, Connection = Connection });
 
             if (RootQueryRestriction is not null && (applyRootQueryRestriction ?? ApplyRootQueryRestrictionToUpdates))
                 restriction = (RootQueryRestriction + restriction)!;
@@ -2986,9 +2986,10 @@ public class TableOperations<T> : ITableOperations where T : class, new()
     private static readonly string s_deleteWhereSql;
     private static readonly string s_primaryKeyFields;
     private static readonly bool s_hasPrimaryKeyIdentityField;
-    private static readonly Func<CurrentScope, T> s_createRecordInstance;
-    private static readonly Action<CurrentScope> s_updateRecordInstance;
-    private static readonly Action<CurrentScope> s_applyRecordDefaults;
+    private static readonly Lazy<Func<CurrentScope, T>> s_createRecordInstance;
+    private static readonly Lazy<Action<CurrentScope>> s_updateRecordInstance;
+    private static readonly Lazy<Action<CurrentScope>> s_applyRecordDefaults;
+    private static readonly object s_compileLock = new();
     private static readonly DataTable s_tableSchema;
     private static readonly HashSet<string> s_validFieldNames;
     private static readonly HashSet<string> s_searchableFields;
@@ -3172,10 +3173,11 @@ public class TableOperations<T> : ITableOperations where T : class, new()
         // such as registering any custom types or symbols that may be useful for value expressions
         ValueExpressionParser<T>.InitializeType();
 
-        // Generate compiled "create new" and "update" record functions for modeled table
-        s_createRecordInstance = ValueExpressionParser<T>.CreateInstance<CurrentScope>(s_properties.Values, s_typeRegistry);
-        s_updateRecordInstance = ValueExpressionParser<T>.UpdateInstance<CurrentScope>(s_properties.Values, s_typeRegistry);
-        s_applyRecordDefaults = ValueExpressionParser<T>.ApplyDefaults<CurrentScope>(s_properties.Values, s_typeRegistry);
+        // Define "create new", "update" and "apply defaults" record functions for modeled table. Compiling value
+        // expressions can take several seconds, so this is deferred until first use since queries do not need them
+        s_createRecordInstance = CompileOnFirstUse(() => ValueExpressionParser<T>.CreateInstance<CurrentScope>(s_properties.Values, s_typeRegistry));
+        s_updateRecordInstance = CompileOnFirstUse(() => ValueExpressionParser<T>.UpdateInstance<CurrentScope>(s_properties.Values, s_typeRegistry));
+        s_applyRecordDefaults = CompileOnFirstUse(() => ValueExpressionParser<T>.ApplyDefaults<CurrentScope>(s_properties.Values, s_typeRegistry));
 
         // Generate a data table to be used for schema operations
         s_tableSchema = new DataTable(s_tableName);
@@ -3230,6 +3232,16 @@ public class TableOperations<T> : ITableOperations where T : class, new()
             if (s_fieldNames.TryGetValue(propertyName, out string? fieldName))
                 s_excludedFields.Add(fieldName);
         }
+    }
+
+    // Functions for a modeled table share a generated context assembly, so only one is compiled at a time
+    private static Lazy<TFunction> CompileOnFirstUse<TFunction>(Func<TFunction> compile)
+    {
+        return new Lazy<TFunction>(() =>
+        {
+            lock (s_compileLock)
+                return compile();
+        });
     }
 
     internal static bool IsSearchableField(string fieldName)

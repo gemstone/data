@@ -34,5 +34,37 @@ namespace Gemstone.Data.UnitTests
             Assert.AreEqual(42, record.Value);
             Assert.IsTrue(TypeRegistry.GeneratedContextTypeCount > initialCount);
         }
+
+        // TableOperations only locks compilation per model, which relies on models never sharing a generated assembly
+        [TestMethod]
+        public void TestModelsWithSameNameUseSeparateGeneratedAssemblies()
+        {
+            int initialCount = TypeRegistry.GeneratedContextTypeCount;
+
+            FirstModels.SameNameModel first = TableOperations<FirstModels.SameNameModel>.NewRecordFunction()();
+            SecondModels.SameNameModel second = TableOperations<SecondModels.SameNameModel>.NewRecordFunction()();
+
+            Assert.AreEqual(initialCount + 2, TypeRegistry.GeneratedContextTypeCount, "Models shared a generated assembly");
+            Assert.AreEqual(1, first.Value);
+            Assert.AreEqual(2, second.Value);
+        }
+    }
+}
+
+namespace Gemstone.Data.UnitTests.FirstModels
+{
+    public class SameNameModel
+    {
+        [DefaultValueExpression("0 + 1")]
+        public int Value { get; set; }
+    }
+}
+
+namespace Gemstone.Data.UnitTests.SecondModels
+{
+    public class SameNameModel
+    {
+        [DefaultValueExpression("0 + 2")]
+        public int Value { get; set; }
     }
 }
